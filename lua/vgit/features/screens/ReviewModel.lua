@@ -11,6 +11,7 @@ local hunk_apply = require('vgit.features.screens.hunk_apply')
 local record_keys = require('vgit.features.screens.record_keys')
 local ReviewState = require('vgit.features.screens.ReviewState')
 local persistence = require('vgit.features.screens.review_persistence')
+local seen_context = require('vgit.features.screens.seen_context')
 
 --[[
   ReviewModel is the base of the review models (ProjectReviewByFileScreen
@@ -318,9 +319,18 @@ function ReviewModel:rebuild_entries()
 end
 
 -- Build the Diff rendering hunks against lines, and cache it as the item's
--- `entry_type` view
+-- `entry_type` view. An unseen diff's left pane is the approved snapshot, so
+-- it also gets what the seen changes did, base -> approved, for the
+-- seen-context overlay (see get_diff), read only once the overlay is built.
+-- Marking caches its derived diffs here too, so they get it as well.
 local function cache_diff(self, item, entry_type, hunks, lines, opts)
   local diff = Diff():generate(hunks, lines, self.state.layout_type, opts)
+  if entry_type == 'unseen' and not (opts and opts.is_deleted) then
+    seen_context.attach_loader(diff, function()
+      local record = self:reconcile_record(item)
+      if record then return item.contents.base, record.lines end
+    end, self.state.layout_type)
+  end
   item.cache[entry_type] = diff
   return diff
 end
@@ -356,10 +366,13 @@ function ReviewModel:get_diff_for(entry)
   return cache_diff(self, item, entry.type, hunks, new_lines)
 end
 
+-- The displayed diff: get_diff_for's, with the seen-context overlay swapped
+-- in while it's toggled on (see seen_context.lua). Marking goes through
+-- get_diff_for, which never has injected rows.
 function ReviewModel:get_diff()
   local entry = self:get_entry()
   if not entry then return nil, { 'entry not found' } end
-  return self:get_diff_for(entry)
+  return seen_context.resolve(self:get_diff_for(entry))
 end
 
 -- Convert screen selections ({ index, rows | lines }) into hunk_apply selections

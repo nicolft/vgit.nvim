@@ -40,6 +40,10 @@ return Config({
       key = 'R',
       desc = 'Reset all marks',
     },
+    toggle_seen_context = {
+      key = 'c',
+      desc = 'Toggle seen context (show base lines under seen changes)',
+    },
     jump_section_next = {
       key = 'J',
       desc = 'Jump to next commit',

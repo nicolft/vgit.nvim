@@ -13,6 +13,7 @@ local drag_resize = require('vgit.ui.drag_resize')
 local KeyHelpBarView = require('vgit.ui.views.KeyHelpBarView')
 local file_navigation = require('vgit.features.screens.file_navigation')
 local visual_selection = require('vgit.features.screens.visual_selection')
+local seen_context = require('vgit.features.screens.seen_context')
 
 --[[
   ProjectReviewScreen is the base class for the review screens
@@ -85,6 +86,7 @@ function ProjectReviewScreen:init_views()
         { 'Unmark hunk/lines', keymaps['unmark_hunk'] },
         { 'Unmark file',       keymaps['unmark_file'] },
         { 'Reset',             keymaps['reset'] },
+        { 'Seen context',      keymaps['toggle_seen_context'] },
       }, navigation)
     end,
   })
@@ -296,10 +298,20 @@ function ProjectReviewScreen:mark_range(mark_as_seen, top, bot)
   if self.model:get_layout_type() == 'unified' then
     selections = visual_selection.lines_for_range(diff, top, bot)
   else
-    selections = visual_selection.for_range(diff, 'split', top, bot)
+    -- Past any seen-context rows, onto the diff marking applies to
+    diff, top, bot = seen_context.unwrap_range(diff, top, bot)
+    selections = diff and visual_selection.for_range(diff, 'split', top, bot)
   end
   if not selections then return self.diff_view:notify('No hunks in selection') end
   self:mark_hunk(mark_as_seen, selections)
+end
+
+-- c: toggle the seen-context overlay (see seen_context.lua), keeping the
+-- cursor on the same content line
+function ProjectReviewScreen:toggle_seen_context()
+  seen_context.toggle_in_view(self.diff_view, self.scene, function()
+    return self.model:get_diff()
+  end, self.model:get_layout_type())
 end
 
 -- The first unseen entry in display order, else the first entry
@@ -471,7 +483,8 @@ function ProjectReviewScreen:setup_keymaps()
   if not self.model:is_browse() then self:setup_mark_keymaps(keymaps, job) end
 end
 
--- The mark keys: s/u/S/U and reset, then the visual-mode s/u
+-- The mark keys: s/u/S/U, reset and the seen-context toggle (a browse has
+-- no seen changes to show), then the visual-mode s/u
 function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
   -- A mark key's job. Neovim reads all typeahead before running timer
   -- callbacks, so the mark keys read before a mark's settle timer fires
@@ -512,6 +525,7 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
   local mark_file = mark_job(function() self:mark(true) end)
   local unmark_file = mark_job(function() self:mark(false) end)
   local reset = job(function() self:reset_marks() end)
+  local toggle_seen_context = job(function() self:toggle_seen_context() end)
 
   self.list_view:set_keymap({
     -- `mark_hunk` has no target in the list, but a no-op keeps it from falling
@@ -524,6 +538,7 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
     { mode = 'n', mapping = keymaps.mark_file, handler = mark_file },
     { mode = 'n', mapping = keymaps.unmark_file, handler = unmark_file },
     { mode = 'n', mapping = keymaps.reset, handler = reset },
+    { mode = 'n', mapping = keymaps.toggle_seen_context, handler = toggle_seen_context },
   })
 
   self.diff_view:set_keymap({
@@ -532,6 +547,7 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
     { mode = 'n', mapping = keymaps.mark_file, handler = mark_file },
     { mode = 'n', mapping = keymaps.unmark_file, handler = unmark_file },
     { mode = 'n', mapping = keymaps.reset, handler = reset },
+    { mode = 'n', mapping = keymaps.toggle_seen_context, handler = toggle_seen_context },
   })
 
   self:setup_visual_keymaps(keymaps, job)

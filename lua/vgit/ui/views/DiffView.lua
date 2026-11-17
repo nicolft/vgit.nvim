@@ -833,6 +833,8 @@ function DiffView:render()
     self:render_lines()
     self:render_line_numbers()
     self:render_diff()
+    -- Optional post-render hook for features that annotate a diff
+    if diff.decorate then diff.decorate(self) end
   end)
 
   if not ok then console.debug.error(msg) end
