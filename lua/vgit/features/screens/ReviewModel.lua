@@ -387,6 +387,18 @@ local function to_hunk_selections(diff, selections)
   return result
 end
 
+-- Push an undo step before a mark action changes `item`'s record. Its focus
+-- lets undo/redo land back on the item, in `entry`'s section, at the acted-on
+-- hunk's line (none for a whole file).
+local function push_undo(self, entry, item, diff, selections)
+  local mark = diff and selections and diff.marks[selections[1].index]
+  self.review_state:push_undo({ item.record_key }, {
+    record_key = item.record_key,
+    type = entry.type,
+    line = mark and mark.top_relative,
+  })
+end
+
 -- Mark hunks (or selected rows or lines) of an unseen entry's diff as seen:
 -- apply them onto the approved snapshot. selections: array of
 -- { index = hunk index, rows | lines } (see hunk_apply), neither for the
@@ -406,6 +418,7 @@ function ReviewModel:mark_selections(entry, selections)
   -- The snapshot represents "file deleted" only once it fully matches a
   -- deleted current side.
   local deleted = contents.current_deleted and hunk_apply.lines_equal(new_lines, contents.current)
+  push_undo(self, entry, item, diff, selections)
   self.review_state:set_record(item.record_key, new_lines, deleted, contents.base)
 
   item.cache = {}
@@ -434,6 +447,7 @@ function ReviewModel:unmark_selections(entry, selections)
   local base = item.contents.base
   local new_lines = hunk_apply.apply_selections(record.lines, hunk_selections, 'reverse')
   local deleted = record.deleted == true and #new_lines == 0
+  push_undo(self, entry, item, diff, selections)
   if hunk_apply.lines_equal(new_lines, base) then
     self.review_state:remove_record(item.record_key)
   else
@@ -452,6 +466,7 @@ end
 function ReviewModel:mark_file(entry)
   local item = self:item_of(entry)
   local contents = item.contents
+  push_undo(self, entry, item)
   self.review_state:set_record(item.record_key, contents.current, contents.current_deleted, contents.base)
 
   item.cache = {}
@@ -461,6 +476,7 @@ end
 -- Unmark a whole file: approved := base
 function ReviewModel:unmark_file(entry)
   local item = self:item_of(entry)
+  if self.review_state:get_record(item.record_key) then push_undo(self, entry, item) end
   self.review_state:remove_record(item.record_key)
 
   item.cache = {}
@@ -468,11 +484,41 @@ function ReviewModel:unmark_file(entry)
 end
 
 function ReviewModel:reset_marks()
+  -- One step for the whole reset, with no focus (there's no single file)
+  self.review_state:push_undo(self.review_state:keys())
   self.review_state:reset()
   for _, item in ipairs(self.state.items) do
     item.cache = {}
   end
   self:rebuild_entries()
+end
+
+-- Undo or redo (`direction`) the last mark action. Returns the step's focus
+-- (see push_undo), false for a step without one (reset), or nil if there was
+-- nothing to undo or redo.
+function ReviewModel:step_history(direction)
+  local step = self.review_state[direction](self.review_state)
+  if not step then return nil end
+
+  for _, item in ipairs(self.state.items) do
+    if step.keys[item.record_key] then item.cache = {} end
+  end
+  self:rebuild_entries()
+  return step.focus or false
+end
+
+-- The id of the listed entry for the item with `record_key`, in section
+-- `entry_type` if listed there, else in the other one; nil if neither
+function ReviewModel:entry_id_for(record_key, entry_type)
+  for _, item in ipairs(self.state.items) do
+    if item.record_key == record_key then
+      for _, type in ipairs({ entry_type, entry_type == 'seen' and 'unseen' or 'seen' }) do
+        local id = item.id .. '|' .. type
+        if self:lookup(id) then return id end
+      end
+      return nil
+    end
+  end
 end
 
 -- The list's sections, Seen first, each { type, title } plus the subclass's

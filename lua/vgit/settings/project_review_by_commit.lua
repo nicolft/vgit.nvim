@@ -40,6 +40,14 @@ return Config({
       key = 'R',
       desc = 'Reset all marks',
     },
+    undo = {
+      key = '<',
+      desc = 'Undo last mark',
+    },
+    redo = {
+      key = '>',
+      desc = 'Redo last undone mark',
+    },
     toggle_seen_context = {
       key = 'c',
       desc = 'Toggle seen context (show base lines under seen changes)',

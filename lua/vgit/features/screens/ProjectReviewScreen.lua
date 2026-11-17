@@ -86,6 +86,8 @@ function ProjectReviewScreen:init_views()
         { 'Unmark hunk/lines', keymaps['unmark_hunk'] },
         { 'Unmark file',       keymaps['unmark_file'] },
         { 'Reset',             keymaps['reset'] },
+        { 'Undo',              keymaps['undo'] },
+        { 'Redo',              keymaps['redo'] },
         { 'Seen context',      keymaps['toggle_seen_context'] },
       }, navigation)
     end,
@@ -336,6 +338,32 @@ function ProjectReviewScreen:reset_marks()
   if not self:select(id, 1) then self:select(self:first_entry_id(), 1) end
 end
 
+-- The first hunk of `diff` at or below file line `line`, else 0 (the last)
+local function hunk_at_or_below(diff, line)
+  for i, mark in ipairs(diff and diff.marks or {}) do
+    if mark.top_relative >= line then return i end
+  end
+  return 0
+end
+
+-- </>: undo or redo (`direction`) the last mark action, landing back on the
+-- file and hunk it acted on. A step without one (reset) stays on this file,
+-- as reset does.
+function ProjectReviewScreen:step_mark_history(direction)
+  local entry = self.model:get_entry()
+  local focus = self.model:step_history(direction)
+  if focus == nil then return self.diff_view:notify(direction == 'undo' and 'Nothing to undo' or 'Nothing to redo') end
+  self.list_view:render()
+
+  local id = focus and self.model:entry_id_for(focus.record_key, focus.type)
+  if id then
+    local hunk = focus.line and hunk_at_or_below(self.model:get_diff_for(self.model:lookup(id)), focus.line) or 1
+    if self:select(id, hunk) then return end
+  end
+  local stay = entry and (self.model:lookup(entry.id) and entry.id or self.model:sibling_id(entry))
+  if not self:select(stay, 1) then self:select(self:first_entry_id(), 1) end
+end
+
 function ProjectReviewScreen:toggle_focus()
   local list_component = self.scene:get('list')
   local diff_component = self.scene:get('current')
@@ -483,8 +511,8 @@ function ProjectReviewScreen:setup_keymaps()
   if not self.model:is_browse() then self:setup_mark_keymaps(keymaps, job) end
 end
 
--- The mark keys: s/u/S/U, reset and the seen-context toggle (a browse has
--- no seen changes to show), then the visual-mode s/u
+-- The mark keys: s/u/S/U, reset, undo/redo and the seen-context toggle (a
+-- browse has no seen changes to show), then the visual-mode s/u
 function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
   -- A mark key's job. Neovim reads all typeahead before running timer
   -- callbacks, so the mark keys read before a mark's settle timer fires
@@ -525,6 +553,9 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
   local mark_file = mark_job(function() self:mark(true) end)
   local unmark_file = mark_job(function() self:mark(false) end)
   local reset = job(function() self:reset_marks() end)
+  -- Like marks, so a held < takes one step per screen update
+  local undo = mark_job(function() self:step_mark_history('undo') end)
+  local redo = mark_job(function() self:step_mark_history('redo') end)
   local toggle_seen_context = job(function() self:toggle_seen_context() end)
 
   self.list_view:set_keymap({
@@ -538,6 +569,8 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
     { mode = 'n', mapping = keymaps.mark_file, handler = mark_file },
     { mode = 'n', mapping = keymaps.unmark_file, handler = unmark_file },
     { mode = 'n', mapping = keymaps.reset, handler = reset },
+    { mode = 'n', mapping = keymaps.undo, handler = undo },
+    { mode = 'n', mapping = keymaps.redo, handler = redo },
     { mode = 'n', mapping = keymaps.toggle_seen_context, handler = toggle_seen_context },
   })
 
@@ -547,6 +580,8 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
     { mode = 'n', mapping = keymaps.mark_file, handler = mark_file },
     { mode = 'n', mapping = keymaps.unmark_file, handler = unmark_file },
     { mode = 'n', mapping = keymaps.reset, handler = reset },
+    { mode = 'n', mapping = keymaps.undo, handler = undo },
+    { mode = 'n', mapping = keymaps.redo, handler = redo },
     { mode = 'n', mapping = keymaps.toggle_seen_context, handler = toggle_seen_context },
   })
 

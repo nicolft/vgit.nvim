@@ -19,9 +19,17 @@ local record_keys = require('vgit.features.screens.record_keys')
   A key whose record was removed (unmarked, reset, or rebased away) keeps a
   tombstone with its change id, so the record isn't adopted from another
   branch's review again.
+
+  Mark actions are undoable: each pushes a step holding what it is about to
+  replace for its keys, the record (immutable, so a reference) and the
+  tombstone. Undo and redo swap a step for its inverse between two stacks
+  and save like any change. History is session-only, like the position.
 ]]
 
 local ReviewState = Object:extend()
+
+-- Undo steps kept per review; the oldest are dropped past this
+local MAX_HISTORY = 200
 
 -- Write-behind delay. The first change after a save starts the timer, and
 -- later changes don't restart it, so a crash mid-review loses at most this
@@ -55,6 +63,7 @@ local function get_state(self)
       -- in sync_from_disk
       dirty = {},
       position = { type = 'unseen' },
+      history = { undo = {}, redo = {} },
     }
   end
   return state_store[key]
@@ -247,6 +256,62 @@ function ReviewState:reconcile_change_ids(items)
   for _, item in ipairs(items) do
     state.change_ids[item.key] = item.change_id
   end
+end
+
+-- The keys reset() changes: every key with a record, tombstone or change id
+function ReviewState:keys()
+  local state = get_state(self)
+  local keys = held_keys(state)
+  for key in pairs(state.change_ids) do
+    keys[key] = true
+  end
+  return vim.tbl_keys(keys)
+end
+
+-- What `keys` hold now: key -> { record = record or false, removed }
+local function capture(state, keys)
+  local snapshot = {}
+  for _, key in ipairs(keys) do
+    snapshot[key] = { record = state.records[key] or false, removed = state.removed[key] == true }
+  end
+  return snapshot
+end
+
+-- Push an undo step before an action changes `keys`. `focus` is opaque
+-- here: whatever the caller wants back to land on after undo/redo. A new
+-- action clears the redo stack.
+function ReviewState:push_undo(keys, focus)
+  if #keys == 0 then return end
+  local state = get_state(self)
+  local undo = state.history.undo
+  undo[#undo + 1] = { keys = capture(state, keys), focus = focus }
+  if #undo > MAX_HISTORY then table.remove(undo, 1) end
+  state.history.redo = {}
+end
+
+-- Pop a step from one stack, push its inverse (what it overwrites) onto the
+-- other, and restore it. Returns the step, or nil if the stack is empty.
+local function swap(self, from, to)
+  local state = get_state(self)
+  local step = table.remove(from)
+  if not step then return nil end
+
+  to[#to + 1] = { keys = capture(state, vim.tbl_keys(step.keys)), focus = step.focus }
+  for key, held in pairs(step.keys) do
+    state.records[key], state.removed[key], state.dirty[key] = held.record or nil, held.removed or nil, true
+  end
+  self:schedule_save()
+  return step
+end
+
+function ReviewState:undo()
+  local history = get_state(self).history
+  return swap(self, history.undo, history.redo)
+end
+
+function ReviewState:redo()
+  local history = get_state(self).history
+  return swap(self, history.redo, history.undo)
 end
 
 -- Reset the review (everything back to unseen)
