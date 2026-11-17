@@ -320,13 +320,14 @@ describe('ProjectReviewScreen layout', function()
   end
 
   it('moves the message box and diff with a dragged list boundary', function()
-    vim.o.columns, vim.o.lines = 200, 50
+    -- Wide enough for both diff panes' minimum beside a 90-column list
+    vim.o.columns, vim.o.lines = 260, 50
     H.open('commit', { layout = 'split' })
     H.screen():apply_list_width(90)
     local rects = geometry()
     local message, previous, current = rects['commit_message header'], rects.previous, rects.current
     -- List and message box widths, where the diff starts, where it ends
-    eq({ 90, 90, 90, 200 }, { rects.list[3], message[3], previous[2], current[2] + current[3] })
+    eq({ 90, 90, 90, 260 }, { rects.list[3], message[3], previous[2], current[2] + current[3] })
   end)
 
   it('survives an editor too small for its layout', function()

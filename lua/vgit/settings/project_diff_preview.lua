@@ -5,6 +5,12 @@ return Config({
   hunk_alignment = 'center',
   -- Width of the file list column in columns
   list_width = 80,
+  -- When the editor is too narrow for list_width plus diff_min_width per
+  -- diff pane (two in the split layout, one in unified), the list narrows
+  -- first, down to list_min_width; only then do the diff panes go below
+  -- diff_min_width. Below even the minimums, all three shrink in proportion.
+  list_min_width = 30,
+  diff_min_width = 80,
   keymaps = {
     commit = {
       key = 'C',

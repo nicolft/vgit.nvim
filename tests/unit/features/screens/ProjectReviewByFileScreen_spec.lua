@@ -264,13 +264,18 @@ describe('ProjectReviewByFileScreen', function()
   end)
 
   it('keeps the diff on its hunk across a list resize', function()
+    -- Wide enough for the diff pane's minimum beside a 30-column list
+    local columns = vim.o.columns
+    vim.o.columns = 200
     H.open('file')
     H.keys('j')
     local screen = H.screen()
     screen:apply_list_width(30)
     H.async(function() screen:finish_list_resize() end)
-    eq({ 'unseen a/x.lua', '2/4 inside' }, { H.entry(), H.hunk() })
-    eq(30, screen.scene:get('list').window:get_width())
+    local seen = { H.entry(), H.hunk(), screen.scene:get('list').window:get_width() }
+    H.close()
+    vim.o.columns = columns
+    eq({ 'unseen a/x.lua', '2/4 inside', 30 }, seen)
   end)
 
   it('opens on the current buffer\'s file', function()

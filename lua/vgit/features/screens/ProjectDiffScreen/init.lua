@@ -23,12 +23,22 @@ local function is_unstaged(t) return t == 'unstaged' end
 local function is_staged(t) return t == 'staged' end
 local function is_unstaged_or_unmerged(t) return t == 'unstaged' or t == 'unmerged' end
 
+-- Plots for the list column and the diff beside it, for the editor's
+-- current size: list_width less whatever the diff panes need to stay
+-- diff_min_width wide (see dimensions.clamp_list_cols)
+local function plots_for(layout_type)
+  local setting = project_diff_preview_setting
+  local list_pct, diff_pct =
+    dimensions.fixed_split(setting:get('list_width'), dimensions.list_limits(setting, layout_type))
+  return { row = 1, width = list_pct }, { row = 1, col = list_pct, width = diff_pct }
+end
+
 function ProjectDiffScreen:constructor(opts)
   opts = opts or {}
 
   local scene = Scene()
   local model = Model(opts)
-  local list_pct, diff_pct = dimensions.fixed_split(project_diff_preview_setting:get('list_width'))
+  local list_plot, diff_plot = plots_for(model:get_layout_type())
 
   return {
     name = 'Project Diff Screen',
@@ -66,11 +76,7 @@ function ProjectDiffScreen:constructor(opts)
       diff = function()
         return model:get_diff()
       end,
-    }, {
-      row = 1,
-      col = list_pct,
-      width = diff_pct,
-    }, {
+    }, diff_plot, {
       elements = {
         header = true,
         footer = false,
@@ -80,10 +86,7 @@ function ProjectDiffScreen:constructor(opts)
       entries = function()
         return model:get_entries()
       end,
-    }, {
-      row = 1,
-      width = list_pct,
-    }, {
+    }, list_plot, {
       elements = {
         header = false,
         footer = false,
@@ -903,6 +906,11 @@ function ProjectDiffScreen:create()
   self.status_list_view:render()
 
   self:setup_keymaps()
+  self._resize_autocmd = vim.api.nvim_create_autocmd('VimResized', {
+    callback = function()
+      loop.coroutine(function() self:handle_resize() end)()
+    end,
+  })
   local found_current_buffer = self:focus_relative_buffer_entry(buffer)
   self:handle_list_move()
   self:toggle_focus()
@@ -964,7 +972,22 @@ function ProjectDiffScreen:on_quit()
   return true
 end
 
+-- VimResized: floating windows keep their size, so re-plot them all, then
+-- re-render the diff's width-dependent void filler
+function ProjectDiffScreen:handle_resize()
+  self.status_list_view.plot, self.diff_view.plot = plots_for(self.model:get_layout_type())
+  for _, view in ipairs({ self.diff_view, self.app_bar_view, self.status_list_view }) do
+    view:replot()
+  end
+  self.diff_view:save_viewport()
+  self.diff_view:render()
+end
+
 function ProjectDiffScreen:destroy()
+  if self._resize_autocmd then
+    vim.api.nvim_del_autocmd(self._resize_autocmd)
+    self._resize_autocmd = nil
+  end
   -- Clean up timer handles from debounced keymap handlers
   loop.close_debounced_handlers(self.diff_keymaps)
   self.diff_keymaps = {}

@@ -23,10 +23,11 @@ function ProjectReviewByFileScreen:constructor(opts)
   return base
 end
 
--- List on the left, a fixed `cols` wide (list_width without cols; drag the
--- boundary to change it), diff on the right
+-- List on the left, `cols` wide (list_width without cols; drag the boundary
+-- to change it) less what the diff panes need to stay diff_min_width wide,
+-- diff on the right
 function ProjectReviewByFileScreen:plot_views(cols)
-  local list_pct, diff_pct, list_cols = dimensions.fixed_split(cols or setting:get('list_width'))
+  local list_pct, diff_pct, list_cols = dimensions.fixed_split(cols or setting:get('list_width'), self:list_limits())
   self.list_view.plot = { row = 1, width = list_pct }
   self.diff_view.plot = { row = 1, col = list_pct, width = diff_pct }
   self.list_cols = list_cols

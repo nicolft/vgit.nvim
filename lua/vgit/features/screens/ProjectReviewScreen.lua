@@ -63,6 +63,8 @@ function ProjectReviewScreen:constructor()
     -- Whether the last batch with mark keys came from a held key
     _holding = false,
     _drag_detach = nil,
+    -- Whether the current drag has moved the boundary
+    _drag_moved = false,
     _destroyed = false,
   }
 end
@@ -622,10 +624,16 @@ function ProjectReviewScreen:setup_visual_keymaps(keymaps, job)
   end
 end
 
--- Set the views' plots for the editor's current size, with a `cols`-wide
--- list column (nil: the configured width), and set list_cols if the
--- list/diff boundary is draggable. Subclasses implement it.
+-- Set the views' plots for the editor's current size, with a list column
+-- that would like to be `cols` wide (nil: the configured width) and is
+-- clamped under list_limits, and set list_cols if the list/diff boundary is
+-- draggable. Subclasses implement it.
 function ProjectReviewScreen:plot_views(cols) end
+
+-- The minimum widths bounding the list column (see dimensions.clamp_list_cols)
+function ProjectReviewScreen:list_limits()
+  return dimensions.list_limits(self.setting, self.model:get_layout_type())
+end
 
 -- Re-plot every window (see plot_views). Only the geometry changes.
 function ProjectReviewScreen:replot(cols)
@@ -651,13 +659,20 @@ end
 -- Move the list/diff boundary while it's dragged. Content re-renders once
 -- on release (finish_list_resize).
 function ProjectReviewScreen:apply_list_width(cols)
-  cols = dimensions.clamp_list_cols(cols)
-  if cols ~= self.list_cols then self:replot(cols) end
+  cols = dimensions.clamp_list_cols(cols, self:list_limits())
+  if cols == self.list_cols then return end
+  self:replot(cols)
+  self._drag_moved = true
 end
 
 -- After a drag, re-render the void filler, and remember the width for
--- screens opened later this session
+-- screens opened later this session. Only after a drag that moved the
+-- boundary, so a click that can't move it (the diff panes are already at
+-- their minimum) doesn't replace the preferred width with the narrower one
+-- this editor size allows.
 function ProjectReviewScreen:finish_list_resize()
+  if not self._drag_moved then return end
+  self._drag_moved = false
   self.setting:set('list_width', self.list_cols)
   self:reshow_entry()
 end

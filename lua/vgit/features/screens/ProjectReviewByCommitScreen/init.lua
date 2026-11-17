@@ -17,10 +17,11 @@ local MSG_HEIGHT = 14
 local MIN_LIST_WIDTH = 72
 
 -- Plots for the list, the commit message box and the diff. Left/right
--- layouts get a `cols`-wide list column with the message box below it. In
--- left layout the boundary is draggable, so the clamped width is returned as
--- list_cols. Top/bottom layouts have no message box.
-local function plots_for(position, cols)
+-- layouts get a list column that would like to be `cols` wide (clamped
+-- under `limits`, see dimensions.clamp_list_cols) with the message box below
+-- it. In left layout the boundary is draggable, so the clamped width is
+-- returned as list_cols. Top/bottom layouts have no message box.
+local function plots_for(position, cols, limits)
   if position == 'top' then
     return { row = 1, height = '25vh', width = '100vw' }, nil, { row = '25vh', height = '75vh', width = '100vw' }
   end
@@ -28,7 +29,7 @@ local function plots_for(position, cols)
     return { row = '75vh', height = '25vh', width = '100vw' }, nil, { row = 1, height = '75vh', width = '100vw' }
   end
 
-  local list_pct, diff_pct, list_cols = dimensions.fixed_split(cols)
+  local list_pct, diff_pct, list_cols = dimensions.fixed_split(cols, limits)
   local is_left = position ~= 'right'
   local list_col = not is_left and diff_pct or nil
   local list_height = dimensions.vh(100 - MSG_HEIGHT)
@@ -94,7 +95,9 @@ end
 -- Without `cols`, the list column is list_width if set (user config, or a
 -- drag earlier this session), else (auto, the default) the widest commit
 -- row, clamped to [MIN_LIST_WIDTH, 45% of the editor]. The cap truncates an
--- over-long commit subject rather than squeezing the diff.
+-- over-long commit subject rather than squeezing the diff. Either way it
+-- then narrows, below MIN_LIST_WIDTH too, before the diff panes drop under
+-- diff_min_width (see plots_for).
 function ProjectReviewByCommitScreen:plot_views(cols)
   cols = cols or setting:get('list_width')
   if cols <= 0 then
@@ -102,7 +105,7 @@ function ProjectReviewByCommitScreen:plot_views(cols)
     cols = math.min(math.max(self.list_view:max_row_width(), MIN_LIST_WIDTH), cap)
   end
 
-  local list_plot, msg_plot, diff_plot, list_cols = plots_for(setting:get('list_position'), cols)
+  local list_plot, msg_plot, diff_plot, list_cols = plots_for(setting:get('list_position'), cols, self:list_limits())
   self.list_view.plot, self.diff_view.plot, self.list_cols = list_plot, diff_plot, list_cols
   if self.commit_message_view then self.commit_message_view.plot = msg_plot end
 end
