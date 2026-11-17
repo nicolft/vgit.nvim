@@ -54,5 +54,9 @@ return Config({
       key = 'K',
       desc = 'Previous section'
     },
+    toggle_seen_context = {
+      key = 'c',
+      desc = 'Toggle staged context (show HEAD lines under staged changes)'
+    },
   },
 })

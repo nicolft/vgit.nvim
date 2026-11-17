@@ -15,6 +15,10 @@
   line that was added by a seen change and is now being removed again shows
   both (red background, blue bar).
 
+  The project diff screen (gp) reuses this with staging standing in for
+  seen: its Changes view diffs index -> worktree, so the left pane is the
+  index, and the overlay shows diff(HEAD, index) — what the staged changes did.
+
   Everything lives in this module so the feature stays a thin layer over the
   upstream screens. The integration points are:
 
@@ -28,6 +32,8 @@
     - ProjectReviewScreen maps visual selections back onto the plain diff
       (unwrap_range) and binds the toggle (toggle_in_view), which runs as a
       job and so must not yield (see ProjectReviewScreen).
+    - ProjectDiffScreen does the same; its model attaches a loader for
+      HEAD/index to unstaged entries that also have staged changes.
 
   Split layout only; unified diffs are left untouched.
 ]]

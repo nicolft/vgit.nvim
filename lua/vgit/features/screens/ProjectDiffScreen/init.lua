@@ -15,6 +15,7 @@ local Model = require('vgit.features.screens.ProjectDiffScreen.Model')
 local project_diff_preview_setting = require('vgit.settings.project_diff_preview')
 local file_navigation = require('vgit.features.screens.file_navigation')
 local visual_selection = require('vgit.features.screens.visual_selection')
+local seen_context = require('vgit.features.screens.seen_context')
 
 local ProjectDiffScreen = Object:extend()
 
@@ -48,6 +49,7 @@ function ProjectDiffScreen:constructor(opts)
           { 'Previous',     keymaps['previous'] },
           { 'Jump section', keymaps['jump_section_next'] },
           { 'Commit',       keymaps['commit'] },
+          { 'Staged context', keymaps['toggle_seen_context'] },
         }
       end,
     }),
@@ -218,8 +220,9 @@ function ProjectDiffScreen:apply_visual_stage_change(stage, top, bot)
   if entry.type ~= expected_type then return end
 
   loop.free_textlock()
-  local diff = self.model:get_diff()
-  local selections = visual_selection.for_range(diff, self.model:get_layout_type(), top, bot)
+  local diff
+  diff, top, bot = seen_context.unwrap_range(self.model:get_diff(), top, bot)
+  local selections = diff and visual_selection.for_range(diff, self.model:get_layout_type(), top, bot)
   if not selections then
     self.diff_view:notify('No hunks in selection')
     return
@@ -419,6 +422,14 @@ function ProjectDiffScreen:handle_list_move()
   self.model:set_entry_id(list_item.id)
   self.diff_view:render()
   self.diff_view:move_to_hunk(nil, hunk_alignment)
+end
+
+-- Toggle the staged-context overlay (seen_context.lua, with staged standing
+-- in for seen), keeping the cursor on the same content line.
+function ProjectDiffScreen:toggle_seen_context()
+  seen_context.toggle_in_view(self.diff_view, self.scene, function()
+    return self.model:get_diff()
+  end, self.model:get_layout_type(), 'Staged context')
 end
 
 function ProjectDiffScreen:get_current_mark_index()
@@ -660,6 +671,13 @@ function ProjectDiffScreen:setup_list_keymaps()
         self:jump_section('prev')
       end, 15),
     },
+    {
+      mode = 'n',
+      mapping = keymaps.toggle_seen_context,
+      handler = loop.coroutine(function()
+        self:toggle_seen_context()
+      end),
+    },
   })
 end
 
@@ -704,6 +722,9 @@ function ProjectDiffScreen:setup_diff_keymaps()
     jump_file_prev = loop.debounce_coroutine(function()
       self:jump_to_file_edge('prev')
     end, 15),
+    toggle_seen_context = loop.coroutine(function()
+      self:toggle_seen_context()
+    end),
   }
 
   self.diff_keymaps = handlers
@@ -778,6 +799,11 @@ function ProjectDiffScreen:setup_diff_keymaps()
         desc = 'Open buffer'
       },
       handler = handlers.enter,
+    },
+    {
+      mode = 'n',
+      mapping = keymaps.toggle_seen_context,
+      handler = handlers.toggle_seen_context,
     },
   })
 

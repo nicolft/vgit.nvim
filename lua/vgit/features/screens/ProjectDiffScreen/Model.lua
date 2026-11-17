@@ -10,6 +10,7 @@ local GitFile = require('vgit.git.GitFile')
 local git_stager = require('vgit.git.git_stager')
 local git_status = require('vgit.git.git_status')
 local git_conflict = require('vgit.git.git_conflict')
+local seen_context = require('vgit.features.screens.seen_context')
 
 local Model = Object:extend()
 
@@ -181,7 +182,29 @@ function Model:get_hunks(status, type, lines)
   return {}
 end
 
+-- The displayed diff: get_plain_diff, with the staged-context overlay swapped
+-- in while it's toggled on (see seen_context.lua)
 function Model:get_diff()
+  return seen_context.resolve(self:get_plain_diff())
+end
+
+-- Base/approved for the staged-context overlay: HEAD and the index. Only
+-- worktree edits on top of staged edits have anything to show.
+function Model:attach_staged_context(diff, entry)
+  local status = entry.status
+  if entry.type ~= 'unstaged' or not (status:has('MM') or status:has('AM')) then return end
+
+  local reponame = self.state.reponame
+  local filepath = status.filepath
+  seen_context.attach_loader(diff, function()
+    local index_lines, err = git_show.lines(reponame, filepath)
+    if err then return nil end
+    local head_lines = status:has('AM') and {} or git_show.lines(reponame, filepath, 'HEAD')
+    return head_lines, index_lines
+  end, self:get_layout_type())
+end
+
+function Model:get_plain_diff()
   local entry, err = self:get_entry()
   if err then return nil, err end
   if not entry then return nil, { 'entry not found' } end
@@ -213,6 +236,7 @@ function Model:get_diff()
   loop.free_textlock()
   local is_deleted = status:has_either('DD') and not status:has_both('MD')
   local diff = Diff():generate(hunks, lines, layout_type, { is_deleted = is_deleted })
+  if not is_deleted then self:attach_staged_context(diff, entry) end
   self.state.diffs[cache_key] = diff
 
   return diff
