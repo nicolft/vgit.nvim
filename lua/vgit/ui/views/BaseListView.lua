@@ -161,6 +161,8 @@ end
 
 function BaseListView:move(direction)
   local component = self.scene:get('list')
+  -- CursorMoved can still fire while the screen is being torn down on quit
+  if not component:is_valid() then return nil end
   local lnum = component:get_lnum()
   local count = component:get_line_count()
 
@@ -215,6 +217,7 @@ function BaseListView:mount(opts)
 
   component:on('CursorMoved', function()
     local item = self:move()
+    if not component:is_valid() then return end
     self.event_handlers.on_move(item)
   end)
 end
