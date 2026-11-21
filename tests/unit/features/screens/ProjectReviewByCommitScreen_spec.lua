@@ -128,6 +128,48 @@ describe('ProjectReviewByCommitScreen', function()
     H.assert_consistent()
   end)
 
+  it('resumes the commit it was left on from another of its files', function()
+    H.open('commit')
+    H.select(ORDER[2], 1)
+    H.close()
+
+    -- No hunk holds the line, so without the resume the latest commit wins
+    vim.cmd.edit('a/x.lua')
+    vim.cmd('30')
+    H.open('commit')
+    eq(ORDER[1], H.entry())
+    H.close()
+
+    -- Both commits changed the line: the one left on wins
+    vim.cmd.edit('src/b/y.lua')
+    vim.cmd('3')
+    H.open('commit')
+    eq(ORDER[2], H.entry())
+    H.assert_consistent()
+  end)
+
+  it('leaves the commit it was left on for a hunk only another holds', function()
+    H.open('commit')
+    H.select(ORDER[2], 1)
+    H.close()
+
+    vim.cmd.edit('a/x.lua')
+    vim.cmd('55')
+    H.open('commit')
+    eq({ 'unseen a/x.lua @fix: more core', '2/2 inside' }, { H.entry(), H.hunk() })
+  end)
+
+  it('opens on the latest unseen commit of a file the commit left on lacks', function()
+    H.open('commit')
+    H.select(ORDER[5], 1)
+    H.close()
+
+    vim.cmd.edit('a/x.lua')
+    vim.cmd('30')
+    H.open('commit')
+    eq('unseen a/x.lua @fix: more core', H.entry())
+  end)
+
   it('opens on the source file\'s latest unseen commit otherwise', function()
     vim.cmd.edit('a/x.lua')
     vim.cmd('5')

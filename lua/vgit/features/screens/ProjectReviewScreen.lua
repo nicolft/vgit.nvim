@@ -636,10 +636,20 @@ end
 local SOURCE_DIFFS_MAX = 10
 
 -- The entry to open the source file on, the cursor at `lnum`. By-commit
--- lists a file once per commit: prefer the latest unseen entry whose hunks
--- hold the line (the latest is closest to the working copy), else
--- `resume_id`, else the latest unseen one, else the latest seen one.
+-- lists a file once per commit: prefer `resume_id` if its hunks hold the
+-- line, else the latest unseen entry whose hunks do (the latest is closest to
+-- the working copy), else `resume_id`, else the latest unseen one, else the
+-- latest seen one.
 function ProjectReviewScreen:source_entry_id(filepath, lnum, resume_id)
+  local function holds_line(entry)
+    local diff = self.model:get_diff_for(entry)
+    for _, mark in ipairs(diff and diff.marks or {}) do
+      if lnum >= mark.top_relative and lnum <= mark.bot_relative then return true end
+    end
+    return false
+  end
+  if resume_id and holds_line(self.model:lookup(resume_id)) then return resume_id end
+
   local files = self.list_view:file_nodes()
   local unseen, seen
   local diffs = 0
@@ -650,27 +660,23 @@ function ProjectReviewScreen:source_entry_id(filepath, lnum, resume_id)
     elseif entry.filepath == filepath and diffs < SOURCE_DIFFS_MAX then
       unseen = unseen or entry.id
       diffs = diffs + 1
-      local diff = self.model:get_diff_for(entry)
-      for _, mark in ipairs(diff and diff.marks or {}) do
-        if lnum >= mark.top_relative and lnum <= mark.bot_relative then return entry.id end
-      end
+      if holds_line(entry) then return entry.id end
     end
   end
   return resume_id or unseen or seen
 end
 
 -- Entry to open on, and whether it is the source buffer's file: that file
--- (see source_entry_id, which resumes the saved position when it is an
--- unseen entry of the file), else the saved position (preferring its
--- section and commit), else the first unseen entry
+-- (see source_entry_id, which resumes the file's entry in the commit the
+-- review was left on, if it was left on an unseen entry), else the saved
+-- position (preferring its section and commit), else the first unseen entry
 function ProjectReviewScreen:initial_entry_id(buffer, lnum)
   -- Entries are repo-relative, whatever the cwd
   local name = buffer:get_name()
   local source_filepath = name ~= '' and fs.make_relative(self.model:get_reponame(), name)
 
   local position = self.model:get_review_state():get_position()
-  local filepath = position.filepath
-  local function find(pred)
+  local function find(filepath, pred)
     for _, node in ipairs(self.list_view:file_nodes()) do
       local entry = self.model:lookup(node.id)
       if entry.filepath == filepath and pred(entry) then return node.id end
@@ -689,12 +695,13 @@ function ProjectReviewScreen:initial_entry_id(buffer, lnum)
   end
 
   if source_filepath then
-    local resume_id = source_filepath == filepath and position.type == 'unseen' and find(in_commit) or nil
+    local resume_id = position.type == 'unseen' and find(source_filepath, in_commit) or nil
     local source_id = self:source_entry_id(source_filepath, lnum, resume_id)
     if source_id then return source_id, true end
   end
 
-  local saved_id = filepath and (find(in_commit) or find(in_section) or find(any))
+  local filepath = position.filepath
+  local saved_id = filepath and (find(filepath, in_commit) or find(filepath, in_section) or find(filepath, any))
   return saved_id or self:first_entry_id(), false
 end
 
