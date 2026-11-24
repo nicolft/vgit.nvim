@@ -419,6 +419,31 @@ function git_branch.review_target(reponame, base_arg, resolve_detached)
   }
 end
 
+-- The trunk a from-zero review reads: `ref_arg`, else the remote's (the
+-- target of origin/HEAD, then origin/main, then origin/master), else a local
+-- main or master. Never HEAD, since the review follows what has merged.
+-- Returns { ref, hash }, or nil, err.
+function git_branch.trunk_target(reponame, ref_arg)
+  if ref_arg and ref_arg ~= '' then
+    local hash = rev_parse(reponame, ref_arg .. '^{commit}')
+    if not hash then return nil, { string.format('%s is not a commit', ref_arg) } end
+    return { ref = ref_arg, hash = hash }
+  end
+
+  local refs, err = read_refs(reponame)
+  if not refs then return nil, err end
+
+  local origin_head = refs.origin_head
+  if origin_head and refs.remotes[origin_head] then return { ref = origin_head, hash = refs.remotes[origin_head] } end
+  for _, tips in ipairs({ refs.remotes, refs.heads }) do
+    for _, name in ipairs(TRUNKS) do
+      local ref = tips == refs.remotes and 'origin/' .. name or name
+      if tips[ref] then return { ref = ref, hash = tips[ref] } end
+    end
+  end
+  return nil, { 'Could not detect the trunk. Please specify it as an argument.' }
+end
+
 -- Resolve a range to browse, `<base>..<head>` as git reads it (no head:
 -- HEAD), into the fields of a review target (see review_target) that don't
 -- concern a stored review, plus `range` with its head spelled out. Nothing

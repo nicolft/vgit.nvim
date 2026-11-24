@@ -661,3 +661,87 @@ async.describe('jj conflict artifacts:', function()
     cleanup(dir)
   end)
 end)
+
+async.describe('trunk_target:', function()
+  local function hash_of(dir, ref)
+    if vim.in_fast_event() then loop.free_textlock() end
+    return vim.trim(vim.fn.system({ 'git', '-C', dir, 'rev-parse', ref }))
+  end
+
+  -- The trunk of `dir`, failing the test on error
+  local function trunk(dir, ref_arg)
+    local result, err = git_branch.trunk_target(dir, ref_arg)
+    assert(result, vim.inspect(err))
+    return result
+  end
+
+  -- A repo on a feature branch a commit past `master`, with `refs` (a list
+  -- of ref names) all at master's commit
+  local function make_trunk_repo(refs)
+    local dir = make_repo()
+    for _, ref in ipairs(refs) do
+      sh(dir, 'git update-ref refs/' .. ref .. ' master')
+    end
+    sh(dir, 'git checkout -q -b feature')
+    sh(dir, 'printf "b\\n" >> f.txt && git commit -q -am B')
+    return dir
+  end
+
+  async.it('resolves the ref given, peeled to its commit', function()
+    local dir = make_trunk_repo({})
+    sh(dir, 'git tag -a -m tag v1 master')
+
+    eq(trunk(dir, 'master'), { ref = 'master', hash = hash_of(dir, 'master') })
+    eq(trunk(dir, 'v1'), { ref = 'v1', hash = hash_of(dir, 'master') })
+    eq(trunk(dir, 'HEAD'), { ref = 'HEAD', hash = hash_of(dir, 'feature') })
+    cleanup(dir)
+  end)
+
+  async.it('fails for a ref given that is no commit', function()
+    local dir = make_trunk_repo({ 'remotes/origin/main' })
+    for _, ref_arg in ipairs({ 'nope', 'HEAD^{tree}', 'master:f.txt' }) do
+      local result, err = git_branch.trunk_target(dir, ref_arg)
+      eq(result, nil)
+      eq(type(err), 'table')
+    end
+    cleanup(dir)
+  end)
+
+  async.it("takes origin/HEAD's target first", function()
+    local dir = make_trunk_repo({ 'remotes/origin/main', 'remotes/origin/master', 'heads/main' })
+    sh(dir, 'git update-ref refs/remotes/origin/develop feature')
+    sh(dir, 'git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/develop')
+
+    eq(trunk(dir), { ref = 'origin/develop', hash = hash_of(dir, 'feature') })
+    eq(trunk(dir, ''), { ref = 'origin/develop', hash = hash_of(dir, 'feature') })
+    cleanup(dir)
+  end)
+
+  async.it('takes origin/main, then origin/master, over local branches', function()
+    local dir = make_trunk_repo({ 'remotes/origin/main', 'remotes/origin/master', 'heads/main' })
+    eq(trunk(dir).ref, 'origin/main')
+
+    sh(dir, 'git update-ref -d refs/remotes/origin/main')
+    eq(trunk(dir), { ref = 'origin/master', hash = hash_of(dir, 'master') })
+    cleanup(dir)
+  end)
+
+  async.it('falls back to a local main, then master, never HEAD', function()
+    local dir = make_trunk_repo({ 'heads/main' })
+    eq(trunk(dir), { ref = 'main', hash = hash_of(dir, 'master') })
+
+    sh(dir, 'git branch -q -D main')
+    eq(trunk(dir), { ref = 'master', hash = hash_of(dir, 'master') })
+    cleanup(dir)
+  end)
+
+  async.it('fails without a trunk', function()
+    local dir = make_trunk_repo({})
+    sh(dir, 'git branch -q -D master')
+
+    local result, err = git_branch.trunk_target(dir)
+    eq(result, nil)
+    eq(type(err), 'table')
+    cleanup(dir)
+  end)
+end)
