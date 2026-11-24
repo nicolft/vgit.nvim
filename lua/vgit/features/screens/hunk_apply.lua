@@ -392,4 +392,62 @@ function hunk_apply.remaining(hunks, selections, direction)
   return remaining_applied(hunks, picks)
 end
 
+-- Take lines out of old that the diff(old -> new) `hunks` leave unchanged:
+-- `lnums`, a set of new-side line numbers. Returns old' and the hunks of
+-- diff(old' -> new), in which those lines are added ones. Derived from
+-- `hunks` rather than diffed again, for the reason `remaining` is. Lines of
+-- `lnums` inside a hunk are left as they are.
+function hunk_apply.drop_context(old_lines, new_lines, hunks, lnums)
+  local old_out, result = {}, {}
+  -- The next line of each side not yet walked
+  local o, n = 1, 1
+
+  -- The open hunk: the lines before it on each side, and its two sides
+  local run
+  local function open()
+    run = run or { old_before = #old_out, new_before = n - 1, removed = {}, added = {} }
+    return run
+  end
+  local function close()
+    if run then push_hunk(result, run.old_before, run.removed, run.new_before, run.added) end
+    run = nil
+  end
+
+  -- Walk the unchanged lines up to old line `o_end`. A dropped one joins
+  -- the hunk before it, or opens one; a kept one ends the open hunk.
+  local function walk_context(o_end)
+    while o < o_end do
+      if lnums[n] then
+        local added = open().added
+        added[#added + 1] = new_lines[n]
+      else
+        close()
+        old_out[#old_out + 1] = old_lines[o]
+      end
+      o, n = o + 1, n + 1
+    end
+  end
+
+  for _, hunk in ipairs(hunks) do
+    local previous, current = hunk:parse_header()
+    local start_o, count_o, count_n = tonumber(previous[1]), tonumber(previous[2]), tonumber(current[2])
+    walk_context(count_o == 0 and start_o + 1 or start_o)
+
+    local hunk_run = open()
+    for _ = 1, count_o do
+      hunk_run.removed[#hunk_run.removed + 1] = old_lines[o]
+      old_out[#old_out + 1] = old_lines[o]
+      o = o + 1
+    end
+    for _ = 1, count_n do
+      hunk_run.added[#hunk_run.added + 1] = new_lines[n]
+      n = n + 1
+    end
+  end
+  walk_context(#old_lines + 1)
+  close()
+
+  return old_out, result
+end
+
 return hunk_apply
