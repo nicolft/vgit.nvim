@@ -127,14 +127,15 @@ function FoldableListComponent:generate_lines()
 
       if items then icon_hl_range_offset = 3 end
 
-      if item.virtual_text then
-        virtual_texts[#virtual_texts + 1] = {
-          type = 'before',
-          hl = item.virtual_text.before.hl,
-          lnum = current_lnum,
-          text = item.virtual_text.before.text,
-        }
+      -- An item's virtual_text: `before` at the row's start, `after` at its end
+      local before = item.virtual_text and item.virtual_text.before
+      local after = item.virtual_text and item.virtual_text.after
+      if before then
+        virtual_texts[#virtual_texts + 1] = { type = 'before', hl = before.hl, lnum = current_lnum, text = before.text }
         indentation_count = indentation_count + 1
+      end
+      if after then
+        virtual_texts[#virtual_texts + 1] = { type = 'after', hl = after.hl, lnum = current_lnum, text = after.text }
       end
 
       local indentation = string.rep(' ', indentation_count)
@@ -237,8 +238,9 @@ function FoldableListComponent:paint()
         col = 0,
       })
     end
+    -- In the other text namespace, so a row can have both
     if virtual_text.type == 'after' then
-      self.buffer:place_extmark_text({
+      self.buffer:place_extmark_padding({
         text = virtual_text.text,
         hl = virtual_text.hl,
         row = virtual_text.lnum - 1,
