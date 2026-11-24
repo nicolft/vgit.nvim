@@ -18,6 +18,29 @@ local function parse(lines)
   return result
 end
 
+-- The hunk replacing `count_o` lines from `start_o` of `original_lines` with
+-- `count_c` lines from `start_c` of `current_lines`. A side with no lines
+-- starts at the line the hunk follows, as in a diff's header.
+local function new_hunk(original_lines, current_lines, start_o, count_o, start_c, count_c)
+  local hunk = GitHunk({ { start_o, count_o }, { start_c, count_c } })
+
+  if count_o > 0 then
+    for i = start_o, start_o + count_o - 1 do
+      hunk.diff[#hunk.diff + 1] = '-' .. (original_lines[i] or '')
+      hunk.stat.removed = hunk.stat.removed + 1
+    end
+  end
+
+  if count_c > 0 then
+    for i = start_c, start_c + count_c - 1 do
+      hunk.diff[#hunk.diff + 1] = '+' .. (current_lines[i] or '')
+      hunk.stat.added = hunk.stat.added + 1
+    end
+  end
+
+  return hunk
+end
+
 -- Hunks between two line arrays, diffed in process by xdiff. Unlike
 -- `git diff --no-index`, this takes under a millisecond at thousands of lines
 -- and handles NULs.
@@ -29,29 +52,55 @@ function git_hunks.live(original_lines, current_lines)
   local live_hunks = {}
 
   vim.diff(join(original_lines), join(current_lines), {
-    on_hunk = function(start_o, count_o, start_c, count_c)
-      local hunk = GitHunk({ { start_o, count_o }, { start_c, count_c } })
-
-      if count_o > 0 then
-        for i = start_o, start_o + count_o - 1 do
-          hunk.diff[#hunk.diff + 1] = '-' .. (original_lines[i] or '')
-          hunk.stat.removed = hunk.stat.removed + 1
-        end
-      end
-
-      if count_c > 0 then
-        for i = start_c, start_c + count_c - 1 do
-          hunk.diff[#hunk.diff + 1] = '+' .. (current_lines[i] or '')
-          hunk.stat.added = hunk.stat.added + 1
-        end
-      end
-
-      live_hunks[#live_hunks + 1] = hunk
+    on_hunk = function(...)
+      live_hunks[#live_hunks + 1] = new_hunk(original_lines, current_lines, ...)
     end,
     algorithm = git_setting:get('algorithm'),
   })
 
   return live_hunks
+end
+
+-- The ranges of `hunks`, each { old start, old count, new start, new count },
+-- which with the two line arrays are all of a diff (see from_ranges)
+function git_hunks.to_ranges(hunks)
+  return vim.tbl_map(function(hunk)
+    local previous, current = hunk:parse_header()
+    return { tonumber(previous[1]), tonumber(previous[2]), tonumber(current[1]), tonumber(current[2]) }
+  end, hunks)
+end
+
+-- The hunks with `ranges` (see to_ranges) between two line arrays, or nil if
+-- the ranges aren't a diff of them: out of order or bounds, or leaving lines
+-- that differ. A diff kept this way, rather than made again, aligns repeated
+-- lines as it did before.
+function git_hunks.from_ranges(ranges, original_lines, current_lines)
+  local hunks = {}
+  -- The next line of each side not yet covered
+  local o, c = 1, 1
+
+  -- Lines outside the hunks are the same on both sides
+  local function same_until(o_end)
+    while o < o_end do
+      if original_lines[o] == nil or original_lines[o] ~= current_lines[c] then return false end
+      o, c = o + 1, c + 1
+    end
+    return true
+  end
+
+  for _, range in ipairs(ranges) do
+    local start_o, count_o, start_c, count_c = unpack(range)
+    local from_o = count_o == 0 and start_o + 1 or start_o
+    local from_c = count_c == 0 and start_c + 1 or start_c
+    if from_o < o or not same_until(from_o) or c ~= from_c then return nil end
+    if from_o + count_o - 1 > #original_lines or from_c + count_c - 1 > #current_lines then return nil end
+
+    hunks[#hunks + 1] = new_hunk(original_lines, current_lines, start_o, count_o, start_c, count_c)
+    o, c = from_o + count_o, from_c + count_c
+  end
+
+  if not same_until(#original_lines + 1) or c ~= #current_lines + 1 then return nil end
+  return hunks
 end
 
 function git_hunks.custom(lines, opts)
