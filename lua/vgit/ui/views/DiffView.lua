@@ -167,7 +167,9 @@ function DiffView:render_word_diff(component_type, line_changes, lnum)
   end
 end
 
-function DiffView:render_line_diff(component_type, line_changes, lnum)
+-- `plain` leaves the row without its change's sign, which colors the line,
+-- and a void row without its filler
+function DiffView:render_line_diff(component_type, line_changes, lnum, plain)
   local line_number_hl = 'GitLineNr'
   local signs_usage_setting = signs_setting:get('usage')
   local scene_signs = signs_usage_setting.scene
@@ -183,14 +185,14 @@ function DiffView:render_line_diff(component_type, line_changes, lnum)
 
   if change_type ~= 'void' then line_number_hl = main_signs[change_type] end
 
-  if sign_name then
+  if sign_name and not plain then
     component:place_extmark_sign({
       col = lnum - 1,
       name = sign_name,
     })
   end
 
-  if change_type == 'void' then
+  if change_type == 'void' and not plain then
     local text = string.rep(symbols_setting:get('void'), component.window:get_width())
     component:place_extmark_text({
       text = text,
@@ -201,28 +203,55 @@ function DiffView:render_line_diff(component_type, line_changes, lnum)
   end
 end
 
+-- The type of the hunk each row of `diff` is in, by row
+local function hunk_types_by_row(diff)
+  local types = {}
+  for _, mark in ipairs(diff.marks or {}) do
+    for row = mark.top, mark.bot do
+      types[row] = mark.type
+    end
+  end
+  return types
+end
+
+-- A reading diff (props.reading, whose rows' hunk types are in
+-- state.hunk_types) shows a file whole, to be read: mostly lines to read
+-- (pure additions) and lines that are read (outside every hunk). Coloring
+-- the first as additions would color the whole file, so they keep only the
+-- line number's color, with nothing beside them in a split, and the read
+-- lines are dimmed. A hunk that removes lines is a change to what was read,
+-- and is colored as ever.
 function DiffView:render_diff(top, bot)
   top = top or 1
   bot = bot or #self.state.current_lines_changes
 
   local current_lines_changes = self.state.current_lines_changes
   local previous_lines_changes = self.state.previous_lines_changes
+  local is_split = self.props.layout_type() == 'split'
+
+  local hunk_types = self.state.hunk_types
+  local diff = hunk_types and self.props.diff()
+  local pane_lines = diff and { previous = diff.previous_lines, current = is_split and diff.current_lines or diff.lines }
 
   for lnum = top, bot do
-    if self.props.layout_type() == 'split' and previous_lines_changes and previous_lines_changes[lnum] then
-      local component_type = 'previous'
-      local line_changes = previous_lines_changes[lnum]
+    local to_read = hunk_types and hunk_types[lnum] == 'add'
+    local is_read = hunk_types and not hunk_types[lnum]
 
-      self:render_line_diff(component_type, line_changes, lnum)
-      self:render_word_diff(component_type, line_changes, lnum)
-    end
+    for _, component_type in ipairs({ 'previous', 'current' }) do
+      local lines_changes = component_type == 'current' and current_lines_changes or previous_lines_changes
+      local line_changes = (is_split or component_type == 'current') and lines_changes and lines_changes[lnum]
+      if line_changes then
+        self:render_line_diff(component_type, line_changes, lnum, to_read)
+        self:render_word_diff(component_type, line_changes, lnum)
 
-    if current_lines_changes and current_lines_changes[lnum] then
-      local component_type = 'current'
-      local line_changes = current_lines_changes[lnum]
-
-      self:render_line_diff(component_type, line_changes, lnum)
-      self:render_word_diff(component_type, line_changes, lnum)
+        if is_read then
+          self.scene:get(component_type):place_extmark_highlight({
+            hl = 'GitComment',
+            row = lnum - 1,
+            col_range = { from = 0, to = #(pane_lines[component_type][lnum] or '') },
+          })
+        end
+      end
     end
   end
 end
@@ -408,12 +437,16 @@ function DiffView:render_split_previous_line_numbers(diff, lnum_change_map)
   local lines_changes = {}
   local num_lines = #diff.previous_lines
 
+  local hunk_types = self.state.hunk_types or {}
+
   for i = 1, num_lines do
     local line
     local lnum_change = lnum_change_map[i]
 
     if lnum_change and lnum_change.type == 'void' then
-      line = string.rep(symbols_setting:get('void'), string.len(tostring(num_lines)))
+      -- Nothing is beside a line to read (see render_diff)
+      local fill = hunk_types[i] == 'add' and ' ' or symbols_setting:get('void')
+      line = string.rep(fill, string.len(tostring(num_lines)))
       lines[#lines + 1] = { line, 'GitLineNr' }
     elseif lnum_change and lnum_change.type == 'add' then
       line = string.format('%s ', line_count)
@@ -615,6 +648,15 @@ end
 -- The file line number shown on a rendered row, nil for removed rows
 local function file_lnum_of(change)
   return change and change.line_number and tonumber(change.line_number:match('%d+'))
+end
+
+-- What the current pane shows on `row`: { lnum, type }, the file's line
+-- number (nil on a removed or void row) and the row's change ('add',
+-- 'remove' or 'void', nil on an unchanged line). Nil past the last row.
+function DiffView:get_row(row)
+  local change = (self.state.current_lines_changes or {})[row]
+  if not change then return nil end
+  return { lnum = file_lnum_of(change), type = change.lnum_change and change.lnum_change.type }
 end
 
 -- Returns the file line number for the cursor row. A removed row (absent
@@ -896,6 +938,7 @@ function DiffView:render()
     self:render_title()
     self:render_filetype()
     self:render_lines()
+    self.state.hunk_types = self.props.reading and self.props.reading() and hunk_types_by_row(diff) or nil
     self:render_line_numbers()
     self:render_diff()
     self:render_padding()
