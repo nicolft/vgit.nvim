@@ -42,7 +42,9 @@ local persistence = require('vgit.features.screens.review_persistence')
   the specs name its two sides' git objects, and `cache` holds what derives
   from its record (flags, and the seen and unseen Diffs). Subclasses list the
   items (`fetch_items`) and group entries for the list (`group_entries`).
-  An entry is an item's seen or unseen view, as the list shows it.
+  They may override how an item's flags and hunks are found (`flags_of`,
+  `diff_hunks`). An entry is an item's seen or unseen view, as the list
+  shows it.
 ]]
 
 local ReviewModel = Object:extend()
@@ -261,7 +263,7 @@ end
 -- (approved != current). Presence flags (deleted or missing) can differ only
 -- for empty contents, whose diff has nothing left to review, so this compares
 -- lines only.
-local function seen_flags(self, item)
+function ReviewModel:flags_of(item)
   if item.cache.flags then return item.cache.flags end
 
   local record = self:reconcile_record(item)
@@ -299,7 +301,7 @@ function ReviewModel:rebuild_entries()
 
   local seen, unseen = {}, {}
   for _, item in ipairs(self.state.items) do
-    local flags = seen_flags(self, item)
+    local flags = self:flags_of(item)
     if flags.has_seen then seen[#seen + 1] = new_entry(self, item, 'seen') end
     if flags.has_unseen then unseen[#unseen + 1] = new_entry(self, item, 'unseen') end
   end
@@ -325,6 +327,11 @@ local function cache_diff(self, item, entry_type, hunks, lines, opts)
   return diff
 end
 
+-- The hunks of `item`'s `entry_type` view, from `old_lines` to `new_lines`
+function ReviewModel:diff_hunks(item, entry_type, old_lines, new_lines)
+  return git_hunks.live(old_lines, new_lines)
+end
+
 -- The diff for an entry:
 --   unseen: diff(approved-or-base -> current), rendered on current content
 --   seen:   diff(base -> approved), rendered on approved content
@@ -346,7 +353,7 @@ function ReviewModel:get_diff_for(entry)
     new_deleted = record and record.deleted or false
   end
 
-  local hunks = git_hunks.live(old_lines, new_lines)
+  local hunks = self:diff_hunks(item, entry.type, old_lines, new_lines)
 
   -- A deleted new side renders the old content with whole-file removal marks;
   -- everything else renders the new content with hunks against it.

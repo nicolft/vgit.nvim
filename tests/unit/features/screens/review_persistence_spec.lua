@@ -330,6 +330,37 @@ describe('review_persistence.sweep_objects:', function()
   end)
 end)
 
+describe('review_persistence paths and stamps:', function()
+  local homes = use_temp_homes()
+
+  it("puts a branch's dir under its repo's, / encoded", function()
+    eq(persistence.get_branch_dir('repo', 'feat/x'), homes.state .. '/vgit/repo/feat--x')
+    eq(persistence.get_state_path('repo', 'feat/x', 'by_file'), homes.state .. '/vgit/repo/feat--x/by_file.json')
+  end)
+
+  it('stamps each version of a file, and no file with nil', function()
+    local path = homes.state .. '/file'
+    eq(persistence.file_stamp(path), nil)
+
+    vim.fn.mkdir(homes.state, 'p')
+    fs.write_file_atomic(path, { 'one' })
+    local stamp = persistence.file_stamp(path)
+    eq(type(stamp), 'string')
+    eq(persistence.file_stamp(path), stamp)
+
+    -- Even within one mtime tick, a rewrite is a new inode
+    fs.write_file_atomic(path, { 'two' })
+    assert.are_not.same(persistence.file_stamp(path), stamp)
+  end)
+
+  it("stamps a review's state file as file_stamp does", function()
+    eq(persistence.state_stamp('repo', 'main', 'by_file'), nil)
+    local saved = persistence.save('repo', 'main', 'by_file', {}, {}, {})
+    local path = persistence.get_state_path('repo', 'main', 'by_file')
+    eq({ persistence.state_stamp('repo', 'main', 'by_file'), persistence.file_stamp(path) }, { saved, saved })
+  end)
+end)
+
 describe('review_persistence v1 state file:', function()
   local homes = use_temp_homes()
 

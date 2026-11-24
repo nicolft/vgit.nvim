@@ -72,20 +72,7 @@ function ProjectReviewScreen:init_views()
 
   self.app_bar_view = KeyHelpBarView(self.scene, {
     keymaps = function()
-      local keymaps = setting:get('keymaps')
-      local navigation = {
-        { 'Next',              keymaps['next'] },
-        { 'Previous',          keymaps['previous'] },
-        { 'Jump section',      keymaps['jump_section_next'] },
-      }
-      if model:is_browse() then return navigation end
-      return vim.list_extend({
-        { 'Mark hunk/lines',   keymaps['mark_hunk'] },
-        { 'Mark file',         keymaps['mark_file'] },
-        { 'Unmark hunk/lines', keymaps['unmark_hunk'] },
-        { 'Unmark file',       keymaps['unmark_file'] },
-        { 'Reset',             keymaps['reset'] },
-      }, navigation)
+      return self:help_keymaps(setting:get('keymaps'))
     end,
   })
 
@@ -108,6 +95,23 @@ function ProjectReviewScreen:init_views()
       footer = false,
     },
   })
+end
+
+-- The help bar's { label, keymap } pairs
+function ProjectReviewScreen:help_keymaps(keymaps)
+  local navigation = {
+    { 'Next',              keymaps['next'] },
+    { 'Previous',          keymaps['previous'] },
+    { 'Jump section',      keymaps['jump_section_next'] },
+  }
+  if self.model:is_browse() then return navigation end
+  return vim.list_extend({
+    { 'Mark hunk/lines',   keymaps['mark_hunk'] },
+    { 'Mark file',         keymaps['mark_file'] },
+    { 'Unmark hunk/lines', keymaps['unmark_hunk'] },
+    { 'Unmark file',       keymaps['unmark_file'] },
+    { 'Reset',             keymaps['reset'] },
+  }, navigation)
 end
 
 -- Views in mount order (the list is mounted over the diff). ipairs stops at
@@ -221,6 +225,12 @@ function ProjectReviewScreen:apply_mark(entry, mark_as_seen, selections)
   else
     self.model:unmark_selections(entry, selections)
   end
+  self:render_list()
+end
+
+-- Re-render the list, under the title as the model has it now
+function ProjectReviewScreen:render_list()
+  self.list_view:set_title(self.model:get_list_title())
   self.list_view:render()
 end
 
@@ -276,7 +286,8 @@ end
 
 -- s/u act only on the section their hunks come from. `selections` is a
 -- visual range's, else the hunk under the cursor. A hunkless diff (e.g. a
--- marked pure rename) has no hunk there, so s/u mark the whole file.
+-- marked pure rename) has no hunk there, so s/u mark the whole file. A
+-- subclass may mark by the key's count (the third argument).
 function ProjectReviewScreen:mark_hunk(mark_as_seen, selections)
   local entry = self.model:get_entry()
   if not entry or entry.type ~= (mark_as_seen and 'unseen' or 'seen') then return end
@@ -288,16 +299,18 @@ function ProjectReviewScreen:mark_hunk(mark_as_seen, selections)
   self:mark(mark_as_seen, selections)
 end
 
--- Visual s/u over diff rows [top, bot]. Unified marks exactly the selected
--- lines; split marks pair rows, as both halves of a row are on screen.
-function ProjectReviewScreen:mark_range(mark_as_seen, top, bot)
+-- The selections of diff rows [top, bot], nil if they hold no hunk. Unified
+-- selects exactly those lines; split selects pair rows, as both halves of a
+-- row are on screen.
+function ProjectReviewScreen:range_selections(top, bot)
   local diff = self.diff_view:get_diff()
-  local selections
-  if self.model:get_layout_type() == 'unified' then
-    selections = visual_selection.lines_for_range(diff, top, bot)
-  else
-    selections = visual_selection.for_range(diff, 'split', top, bot)
-  end
+  if self.model:get_layout_type() == 'unified' then return visual_selection.lines_for_range(diff, top, bot) end
+  return visual_selection.for_range(diff, 'split', top, bot)
+end
+
+-- Visual s/u over diff rows [top, bot]
+function ProjectReviewScreen:mark_range(mark_as_seen, top, bot)
+  local selections = self:range_selections(top, bot)
   if not selections then return self.diff_view:notify('No hunks in selection') end
   self:mark_hunk(mark_as_seen, selections)
 end
@@ -317,7 +330,7 @@ function ProjectReviewScreen:reset_marks()
 
   local entry = self.model:get_entry()
   self.model:reset_marks()
-  self.list_view:render()
+  self:render_list()
 
   -- Everything is unseen again, so stay on this file's unseen entry
   local id = entry and (entry.type == 'unseen' and entry.id or self.model:sibling_id(entry))
@@ -457,18 +470,25 @@ function ProjectReviewScreen:setup_keymaps()
 
   self.diff_view:set_keymap({
     { mode = 'n', mapping = keymaps.toggle_focus, handler = toggle_focus },
-    { mode = 'n', mapping = keymaps.next, handler = job(function() self:step_hunk('next') end) },
-    { mode = 'n', mapping = keymaps.previous, handler = job(function() self:step_hunk('prev') end) },
-    { mode = 'n', mapping = keymaps.jump_section_next, handler = job(function() self:jump_to_file_edge('next') end) },
-    { mode = 'n', mapping = keymaps.jump_section_prev, handler = job(function() self:jump_to_file_edge('prev') end) },
     {
       mode = 'n',
       mapping = { key = '<enter>', desc = 'Open buffer' },
       handler = job(function() self:open_file() end),
     },
   })
+  self.diff_view:set_keymap(self:diff_motion_keymaps(keymaps, job))
 
   if not self.model:is_browse() then self:setup_mark_keymaps(keymaps, job) end
+end
+
+-- The diff pane's motion keys: j/k step hunks, J/K jump to the file's edge
+function ProjectReviewScreen:diff_motion_keymaps(keymaps, job)
+  return {
+    { mode = 'n', mapping = keymaps.next, handler = job(function() self:step_hunk('next') end) },
+    { mode = 'n', mapping = keymaps.previous, handler = job(function() self:step_hunk('prev') end) },
+    { mode = 'n', mapping = keymaps.jump_section_next, handler = job(function() self:jump_to_file_edge('next') end) },
+    { mode = 'n', mapping = keymaps.jump_section_prev, handler = job(function() self:jump_to_file_edge('prev') end) },
+  }
 end
 
 -- The mark keys: s/u/S/U and reset, then the visual-mode s/u
@@ -487,28 +507,30 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
       self._batch = batch
       vim.defer_fn(function() self:settle_batch(batch) end, 0)
     end
-    return function(...)
+    return function()
+      -- The count typed before the key, which is gone once the job runs
+      local count = vim.v.count1
       local batch = self._batch
       if batch and not batch.settled_at and vim.fn.reg_executing() == '' then
         batch.count = batch.count + 1
         local nth = batch.count
         return self:push_job({
-          fn = function(...)
-            if batch.taps and nth <= QUEUED_TAPS_MAX then run(...) end
+          fn = function()
+            if batch.taps and nth <= QUEUED_TAPS_MAX then run(count) end
           end,
-          args = { n = select('#', ...), ... },
+          args = { n = 0 },
           batch = batch,
         })
       end
 
       -- A pause since the last mark means any held key was let go
       if batch and batch.settled_at and now_ms() - batch.settled_at >= HOLD_SPACING_MS then self._holding = false end
-      self:enqueue(run, ...)
+      self:enqueue(run, count)
     end
   end
 
-  local mark_hunk = mark_job(function() self:mark_hunk(true) end)
-  local unmark_hunk = mark_job(function() self:mark_hunk(false) end)
+  local mark_hunk = mark_job(function(count) self:mark_hunk(true, nil, count) end)
+  local unmark_hunk = mark_job(function(count) self:mark_hunk(false, nil, count) end)
   local mark_file = mark_job(function() self:mark(true) end)
   local unmark_file = mark_job(function() self:mark(false) end)
   local reset = job(function() self:reset_marks() end)

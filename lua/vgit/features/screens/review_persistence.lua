@@ -195,12 +195,17 @@ local function get_state_dir(repo_key)
   return state_dir
 end
 
+-- The directory holding a branch's state files and objects
+function review_persistence.get_branch_dir(repo_key, branch_key)
+  return get_state_dir(repo_key) .. '/' .. encode_branch(branch_key)
+end
+
 function review_persistence.get_state_path(repo_key, branch_key, review_type)
-  return string.format('%s/%s/%s.json', get_state_dir(repo_key), encode_branch(branch_key), review_type)
+  return string.format('%s/%s.json', review_persistence.get_branch_dir(repo_key, branch_key), review_type)
 end
 
 local function get_objects_dir(repo_key, branch_key)
-  return string.format('%s/%s/objects', get_state_dir(repo_key), encode_branch(branch_key))
+  return review_persistence.get_branch_dir(repo_key, branch_key) .. '/objects'
 end
 
 -- Identifies one version of a file: a rewrite creates a new inode, so this
@@ -208,12 +213,18 @@ end
 local function stamp(stat)
   return string.format('%d.%d:%d', stat.mtime.sec, stat.mtime.nsec, stat.ino)
 end
+review_persistence.stamp = stamp
+
+-- The stamp of the file at `path`, or nil if there is none
+function review_persistence.file_stamp(path)
+  local stat = vim.loop.fs_stat(path)
+  return stat and stamp(stat)
+end
 
 -- The stamp of a review's state file, or nil if it has none. Compared to tell
 -- whether another session wrote it.
 function review_persistence.state_stamp(repo_key, branch_key, review_type)
-  local stat = vim.loop.fs_stat(review_persistence.get_state_path(repo_key, branch_key, review_type))
-  return stat and stamp(stat)
+  return review_persistence.file_stamp(review_persistence.get_state_path(repo_key, branch_key, review_type))
 end
 
 --[[
