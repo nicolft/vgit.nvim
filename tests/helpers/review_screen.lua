@@ -14,6 +14,15 @@ local function run(cmd, cwd)
   return out
 end
 
+local function git_in(dir, ...)
+  return run(vim.list_extend({ 'git', '-C', dir }, { ... }), dir)
+end
+
+local function write_in(dir, path, lines)
+  vim.fn.mkdir(vim.fn.fnamemodify(dir .. '/' .. path, ':h'), 'p')
+  vim.fn.writefile(lines, dir .. '/' .. path)
+end
+
 local function numbered(prefix, n)
   local lines = {}
   for i = 1, n do
@@ -40,11 +49,10 @@ local function make_repo()
   vim.fn.mkdir(dir, 'p')
 
   local function git(...)
-    return run(vim.list_extend({ 'git', '-C', dir }, { ... }), dir)
+    return git_in(dir, ...)
   end
   local function write(path, lines)
-    vim.fn.mkdir(vim.fn.fnamemodify(dir .. '/' .. path, ':h'), 'p')
-    vim.fn.writefile(lines, dir .. '/' .. path)
+    write_in(dir, path, lines)
   end
   local function commit(message, body)
     git('add', '-A')
@@ -115,17 +123,44 @@ function H.async(fn)
   assert(vim.wait(10000, function() return done end), 'coroutine did not finish')
 end
 
+local function open_screen(name, arg, layout)
+  scene_setting:set('diff_preference', layout or 'unified')
+  H.async(function()
+    screen_manager.create(name, arg)
+  end)
+  H.settle()
+  return H.screen()
+end
+
 -- Open the by-`kind` ('file' or 'commit') review against main, or the browse
 -- of the range opts.browse
 function H.open(kind, opts)
   opts = opts or {}
-  scene_setting:set('diff_preference', opts.layout or 'unified')
   local name = string.format('project_%s_by_%s_screen', opts.browse and 'browse' or 'review', kind)
-  H.async(function()
-    screen_manager.create(name, opts.browse or 'main')
-  end)
-  H.settle()
+  return open_screen(name, opts.browse or 'main', opts.layout)
+end
+
+-- Open the from-zero review of opts.trunk, else of the trunk it detects
+function H.open_from_zero(opts)
+  opts = opts or {}
+  open_screen('project_review_from_zero_screen', opts.trunk, opts.layout)
+  H.idle()
   return H.screen()
+end
+
+-- Run git in the spec's repo
+function H.git(...)
+  return git_in(H.repo, ...)
+end
+
+-- Write `files` (lines by path) in the spec's repo, then commit every change
+-- of its work tree
+function H.commit(files)
+  for path, lines in pairs(files or {}) do
+    write_in(H.repo, path, lines)
+  end
+  H.git('add', '-A')
+  H.git('commit', '-qm', 'more')
 end
 
 function H.close()
@@ -141,6 +176,20 @@ function H.keys(keys, ms)
     vim.api.nvim_exec_autocmds('CursorMoved', { buffer = 0 })
   end
   H.settle(ms)
+end
+
+-- Wait until the review screen has run its jobs and judged its last mark
+-- (see mark_job), so the next key is no held key's repeat. A from-zero
+-- review's jobs wait on git, which no settle time is sure to cover.
+function H.idle()
+  local screen = H.screen()
+  if not screen then return end
+
+  local function idle()
+    local batch = screen._batch
+    return not screen._running and #screen._jobs == 0 and not (batch and not batch.settled_at)
+  end
+  assert(vim.wait(5000, idle, 5), 'the screen stayed busy')
 end
 
 function H.focus(pane)

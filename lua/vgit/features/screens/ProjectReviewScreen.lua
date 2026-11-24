@@ -34,7 +34,8 @@ local visual_selection = require('vgit.features.screens.visual_selection')
   left. Of the model's calls only fetch runs git, outside any job; the
   screen frees the textlock right after it. The views and the review
   state's saves leave a fast event context only when in one
-  (loop.leave_fast_event).
+  (loop.leave_fast_event). The from-zero review's jobs are the exception:
+  they load files as they show them.
 
   Subclasses set model, setting and list_view, call init_views, and
   implement plot_views. They may override jump_section (J/K in the list).

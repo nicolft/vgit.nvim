@@ -10,6 +10,7 @@ local ProjectCommitScreen = require('vgit.features.screens.ProjectCommitScreen')
 local ProjectCommitsScreen = require('vgit.features.screens.ProjectCommitsScreen')
 local ProjectReviewByFileScreen = require('vgit.features.screens.ProjectReviewByFileScreen')
 local ProjectReviewByCommitScreen = require('vgit.features.screens.ProjectReviewByCommitScreen')
+local ProjectReviewFromZeroScreen = require('vgit.features.screens.ProjectReviewFromZeroScreen')
 
 local screen_manager = {
   screens = {},
@@ -78,6 +79,7 @@ end
 
 screen_manager.screens.project_review_by_file_screen = review_screen(ProjectReviewByFileScreen)
 screen_manager.screens.project_review_by_commit_screen = review_screen(ProjectReviewByCommitScreen)
+screen_manager.screens.project_review_from_zero_screen = review_screen(ProjectReviewFromZeroScreen)
 screen_manager.screens.project_browse_by_file_screen = review_screen(ProjectReviewByFileScreen, true)
 screen_manager.screens.project_browse_by_commit_screen = review_screen(ProjectReviewByCommitScreen, true)
 
