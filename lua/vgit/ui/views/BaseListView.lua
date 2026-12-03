@@ -134,12 +134,9 @@ function BaseListView:cursor_file_index()
   end
 end
 
--- Open the folds above file node `id` and put the cursor on it. Returns
--- false when there is no such node.
-function BaseListView:reveal(id)
-  local path = fold_tree.path_to(self.state.folds, id)
-  if not path then return false end
-
+-- Open the folds above the last node of `path` (nodes from a root down) and
+-- put the cursor on it. Returns whether the cursor got there.
+function BaseListView:reveal_path(path)
   local opened = false
   for i = 1, #path - 1 do
     if not path[i].open then
@@ -149,8 +146,39 @@ function BaseListView:reveal(id)
   end
   if opened then self:sync() end
 
-  local file = path[#path]
-  return self:move_to_item(function(item) return item == file end) ~= nil
+  local target = path[#path]
+  return self:move_to_item(function(item) return item == target end) ~= nil
+end
+
+-- Open the folds above file node `id` and put the cursor on it. Returns
+-- false when there is no such node.
+function BaseListView:reveal(id)
+  local path = fold_tree.path_to(self.state.folds, id)
+  return path ~= nil and self:reveal_path(path)
+end
+
+-- Open the folds above the row at `keys` in section `section` (see
+-- fold_tree.address_of) and put the cursor on it. Returns the row, or nil if
+-- the section has no such row.
+function BaseListView:reveal_at(section, keys)
+  local path = fold_tree.path_at(self.state.folds, section, keys)
+  if not path or not self:reveal_path(path) then return nil end
+  return path[#path]
+end
+
+-- The section ('seen' or 'unseen') the cursor row is in
+function BaseListView:cursor_section()
+  local item = self:get_current_list_item()
+  return item and fold_tree.section_of(item)
+end
+
+-- Put the cursor on the cursor row's counterpart in the other section: the
+-- same commit, folder or file there, or from a section row the other
+-- section's. Returns the row, or nil if the other section has none.
+function BaseListView:move_to_counterpart()
+  local section, keys = fold_tree.address_of(self.state.folds, self:get_current_list_item())
+  if not section then return nil end
+  return self:reveal_at(section == 'seen' and 'unseen' or 'seen', keys)
 end
 
 function BaseListView:get_current_list_item()

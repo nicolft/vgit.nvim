@@ -56,6 +56,15 @@ function CommitListView:reveal(id)
   return BaseListView.reveal(self, id)
 end
 
+-- A row inside a commit shows only while the commit is expanded. Expanding
+-- re-renders, so the row is looked up after it, in the new tree.
+function CommitListView:reveal_at(section, keys)
+  local path = fold_tree.path_at(self.state.folds, section, keys)
+  -- section > commit > folders and files
+  if path and #path > 2 then self:set_active_commit(path[2].commit_hash, path[2].section_type) end
+  return BaseListView.reveal_at(self, section, keys)
+end
+
 local function is_commit_row(item, hash, section)
   return item.node_type == 'commit' and item.commit_hash == hash and item.section_type == section
 end

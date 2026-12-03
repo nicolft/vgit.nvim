@@ -233,14 +233,14 @@ describe('ProjectReviewScreen browse', function()
     local function mapped(mode)
       local keys = {}
       for _, map in ipairs(vim.api.nvim_buf_get_keymap(0, mode)) do
-        if vim.tbl_contains({ 'j', 's', 'u', 'S', 'U', 'R' }, map.lhs) then keys[#keys + 1] = map.lhs end
+        if vim.tbl_contains({ 'j', 'o', 's', 'u', 'S', 'U', 'R' }, map.lhs) then keys[#keys + 1] = map.lhs end
       end
       table.sort(keys)
       return keys
     end
 
     H.open('commit')
-    eq({ { 'R', 'S', 'U', 'j', 's', 'u' }, { 's', 'u' } }, { mapped('n'), mapped('x') })
+    eq({ { 'R', 'S', 'U', 'j', 'o', 's', 'u' }, { 's', 'u' } }, { mapped('n'), mapped('x') })
     H.close()
 
     H.open('commit', { browse = 'main..feature' })

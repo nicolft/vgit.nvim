@@ -77,6 +77,37 @@ function M.hunk_past_position(diff, from)
   return nil
 end
 
+-- Where file line `line` on one side of `diff` falls on the other side: `to`
+-- is 'old' for a new-side line, 'new' for an old-side one. A line between
+-- hunks moves by what the hunks above it added and removed, and a line
+-- inside a hunk goes to where the hunk starts on the other side.
+function M.map_line(diff, line, to)
+  local shift = 0
+  for _, hunk in ipairs(diff and diff.hunks or {}) do
+    local old, new = hunk:parse_header()
+    local from, dest = new, old
+    if to == 'new' then from, dest = old, new end
+
+    -- A side with no lines in a hunk starts on the line above it
+    local first = from[2] == 0 and from[1] + 1 or from[1]
+    if line < first then break end
+    if line < first + from[2] then return math.max(dest[1], 1) end
+    shift = shift + dest[2] - from[2]
+  end
+  return line + shift
+end
+
+-- The hunk of `diff` nearest file line `line`, the earlier of two equally
+-- near. 1 with no line.
+function M.hunk_nearest(diff, line)
+  local nearest, least = 1, math.huge
+  for i, mark in ipairs(line and diff and diff.marks or {}) do
+    local distance = math.max(mark.top_relative - line, line - mark.bot_relative, 0)
+    if distance < least then nearest, least = i, distance end
+  end
+  return nearest
+end
+
 local function to_ref(node)
   return { filepath = node.entry.status.filepath }
 end

@@ -51,4 +51,59 @@ function fold_tree.path_to(folds, id)
   return walk(folds or {}) and path or nil
 end
 
+-- What tells a row from the rows beside it, the same in both sections: a
+-- commit row's hash, else its text (a folder's or file's name)
+local function key_of(node)
+  return node.commit_hash or node.value
+end
+
+-- The section a row is in: the type ('seen' or 'unseen') of the entries
+-- under it
+function fold_tree.section_of(node)
+  local file = fold_tree.first_file(node)
+  return file and file.entry.type
+end
+
+-- Where the row `target` is: the section it is in, and the keys (see key_of)
+-- of the rows from below the section's row down to it, none for the section
+-- row itself. nil if `target` isn't in `folds`.
+function fold_tree.address_of(folds, target)
+  local keys = {}
+  local function walk(items, depth)
+    for _, node in ipairs(items) do
+      keys[depth] = key_of(node)
+      if node == target or node.items and walk(node.items, depth + 1) then return true end
+      keys[depth] = nil
+    end
+    return false
+  end
+
+  for _, root in ipairs(folds or {}) do
+    if root == target or walk(root.items or {}, 1) then return fold_tree.section_of(root), keys end
+  end
+  return nil
+end
+
+-- Nodes from section `section`'s row down to the row at `keys` (see
+-- address_of), or nil if the section has no such row
+function fold_tree.path_at(folds, section, keys)
+  local node
+  for _, root in ipairs(folds or {}) do
+    if fold_tree.section_of(root) == section then node = root end
+  end
+  if not node then return nil end
+
+  local path = { node }
+  for _, key in ipairs(keys) do
+    local match
+    for _, child in ipairs(node.items or {}) do
+      if key_of(child) == key then match = child end
+    end
+    if not match then return nil end
+    path[#path + 1] = match
+    node = match
+  end
+  return path
+end
+
 return fold_tree

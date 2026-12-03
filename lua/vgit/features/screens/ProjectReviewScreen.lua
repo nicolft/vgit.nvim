@@ -20,8 +20,8 @@ local seen_context = require('vgit.features.screens.seen_context')
   (ProjectReviewByFileScreen and ProjectReviewByCommitScreen). Marking edits
   the approved snapshot (see ReviewModel), so a section's hunks shift as
   hunks are marked. s/u also mark visual selections line by line, in split
-  layout from the current pane only. A browse (see ReviewModel) has no mark
-  keys.
+  layout from the current pane only. o jumps to the other section. A browse
+  (see ReviewModel) has one section, so no mark keys and no o.
 
   Every motion picks a target entry id, then select(id) reveals its list row
   (expanding its commit and folders) and shows it in the diff. Navigation
@@ -91,6 +91,7 @@ function ProjectReviewScreen:init_views()
         { 'Undo',              keymaps['undo'] },
         { 'Redo',              keymaps['redo'] },
         { 'Seen context',      keymaps['toggle_seen_context'] },
+        { 'Other section',     keymaps['other_section'] },
       }, navigation)
     end,
   })
@@ -318,6 +319,46 @@ function ProjectReviewScreen:toggle_seen_context()
   end, self.model:get_layout_type())
 end
 
+-- o: jump to the other section, Seen <-> Unseen. From the diff, or from a
+-- file row in the list, to the same file there, at the hunk nearest the
+-- line the diff cursor is on. From a header row in the list, to the same
+-- commit, folder or section row there, which like any move onto a header
+-- leaves the diff alone. Says so and stays put if the other section has no
+-- such row.
+function ProjectReviewScreen:jump_to_other_section(from_list)
+  local entry = self.model:get_entry()
+  local line = entry and self.diff_view:get_file_lnum()
+  if from_list then
+    local item = self.list_view:get_current_list_item()
+    if not item then return end
+    if not item.id then
+      local section = self.list_view:cursor_section()
+      if self.list_view:move_to_counterpart() then return end
+      return self:notify_nothing_in_other_section(section)
+    end
+    -- The diff shows the cursor's file, unless the cursor only just got there
+    if not entry or entry.id ~= item.id then entry, line = self.model:lookup(item.id), nil end
+  end
+  if not entry then return end
+
+  local sibling = self.model:lookup(self.model:sibling_id(entry))
+  if not sibling then return self:notify_nothing_in_other_section(entry.type) end
+
+  -- An unseen diff runs from the approved snapshot to the current file, and
+  -- a seen diff shows the approved snapshot, so the unseen diff of the two
+  -- maps a line of one to the other
+  if line then
+    local unseen = entry.type == 'unseen' and entry or sibling
+    line = file_navigation.map_line(self.model:get_diff_for(unseen), line, entry.type == 'unseen' and 'old' or 'new')
+  end
+  self:select(sibling.id, file_navigation.hunk_nearest(self.model:get_diff_for(sibling), line))
+end
+
+-- Say that a jump from section `section` found nothing to land on
+function ProjectReviewScreen:notify_nothing_in_other_section(section)
+  self.diff_view:notify(section == 'unseen' and 'Nothing seen here yet' or 'Nothing left unseen here')
+end
+
 -- The first unseen entry in display order, else the first entry
 function ProjectReviewScreen:first_entry_id()
   local files = self.list_view:file_nodes()
@@ -513,8 +554,9 @@ function ProjectReviewScreen:setup_keymaps()
   if not self.model:is_browse() then self:setup_mark_keymaps(keymaps, job) end
 end
 
--- The mark keys: s/u/S/U, reset, undo/redo and the seen-context toggle (a
--- browse has no seen changes to show), then the visual-mode s/u
+-- The mark keys: s/u/S/U, reset, undo/redo, the seen-context toggle and the
+-- jump to the other section (a browse has no seen changes to show or jump
+-- to), then the visual-mode s/u
 function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
   -- A mark key's job. Neovim reads all typeahead before running timer
   -- callbacks, so the mark keys read before a mark's settle timer fires
@@ -559,6 +601,8 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
   local undo = mark_job(function() self:step_mark_history('undo') end)
   local redo = mark_job(function() self:step_mark_history('redo') end)
   local toggle_seen_context = job(function() self:toggle_seen_context() end)
+  local other_section_from_list = job(function() self:jump_to_other_section(true) end)
+  local other_section_from_diff = job(function() self:jump_to_other_section(false) end)
 
   self.list_view:set_keymap({
     -- `mark_hunk` has no target in the list, but a no-op keeps it from falling
@@ -574,6 +618,7 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
     { mode = 'n', mapping = keymaps.undo, handler = undo },
     { mode = 'n', mapping = keymaps.redo, handler = redo },
     { mode = 'n', mapping = keymaps.toggle_seen_context, handler = toggle_seen_context },
+    { mode = 'n', mapping = keymaps.other_section, handler = other_section_from_list },
   })
 
   self.diff_view:set_keymap({
@@ -585,6 +630,7 @@ function ProjectReviewScreen:setup_mark_keymaps(keymaps, job)
     { mode = 'n', mapping = keymaps.undo, handler = undo },
     { mode = 'n', mapping = keymaps.redo, handler = redo },
     { mode = 'n', mapping = keymaps.toggle_seen_context, handler = toggle_seen_context },
+    { mode = 'n', mapping = keymaps.other_section, handler = other_section_from_diff },
   })
 
   self:setup_visual_keymaps(keymaps, job)

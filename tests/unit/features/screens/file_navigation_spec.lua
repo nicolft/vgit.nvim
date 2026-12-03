@@ -264,4 +264,91 @@ describe('file_navigation:', function()
       eq(file_navigation.hunk_past_position(diff({ { 3, 4, 2, 0 }, { 9, 11, 1, 1 } }), { top = 3, old = 6 }), 2)
     end)
   end)
+
+  describe('map_line', function()
+    local GitHunk = require('vgit.git.GitHunk')
+
+    -- A diff of hunks given as { old start, old count, new start, new count }
+    local function diff(specs)
+      local out = { hunks = {} }
+      for _, spec in ipairs(specs) do
+        out.hunks[#out.hunks + 1] = GitHunk({ { spec[1], spec[2] }, { spec[3], spec[4] } })
+      end
+      return out
+    end
+
+    -- Old lines 10-11 became new lines 10-14
+    local grown = diff({ { 10, 2, 10, 5 } })
+
+    it('leaves a line above every hunk where it is', function()
+      eq({ 5, 5 }, { file_navigation.map_line(grown, 5, 'old'), file_navigation.map_line(grown, 5, 'new') })
+    end)
+
+    it('moves a line below a hunk by what the hunk added', function()
+      eq({ 17, 23 }, { file_navigation.map_line(grown, 20, 'old'), file_navigation.map_line(grown, 20, 'new') })
+    end)
+
+    it('sends a line inside a hunk to where the hunk starts on the other side', function()
+      eq({ 10, 10 }, { file_navigation.map_line(grown, 13, 'old'), file_navigation.map_line(grown, 11, 'new') })
+    end)
+
+    it('adds up the hunks above the line', function()
+      -- Then old lines 30-33 became new line 33
+      local two = diff({ { 10, 2, 10, 5 }, { 30, 4, 33, 1 } })
+      eq({ 50, 50 }, { file_navigation.map_line(two, 50, 'old'), file_navigation.map_line(two, 50, 'new') })
+    end)
+
+    it('counts a deletion, whose new side has no lines', function()
+      -- Old lines 4-7 are gone: the new side starts on the line above, 3
+      local deleted = diff({ { 4, 4, 3, 0 } })
+      eq({ 3, 8 }, { file_navigation.map_line(deleted, 3, 'old'), file_navigation.map_line(deleted, 4, 'old') })
+      eq({ 3, 5 }, { file_navigation.map_line(deleted, 5, 'new'), file_navigation.map_line(deleted, 9, 'new') })
+    end)
+
+    it('counts an addition, whose old side has no lines', function()
+      -- New lines 10-12 follow old line 9
+      local added = diff({ { 9, 0, 10, 3 } })
+      eq({ 9, 17 }, { file_navigation.map_line(added, 11, 'old'), file_navigation.map_line(added, 20, 'old') })
+      eq({ 9, 23 }, { file_navigation.map_line(added, 9, 'new'), file_navigation.map_line(added, 20, 'new') })
+    end)
+
+    it('is the line itself without a diff', function()
+      eq(7, file_navigation.map_line(nil, 7, 'old'))
+    end)
+  end)
+
+  describe('hunk_nearest', function()
+    -- A diff of hunks given by the file lines they cover, { top, bot }
+    local function diff(ranges)
+      return {
+        marks = vim.tbl_map(function(range) return { top_relative = range[1], bot_relative = range[2] } end, ranges),
+      }
+    end
+
+    local hunks = diff({ { 5, 5 }, { 40, 42 }, { 90, 90 } })
+
+    it('is the hunk covering the line', function()
+      eq(2, file_navigation.hunk_nearest(hunks, 41))
+    end)
+
+    it('is the closest hunk to a line between hunks', function()
+      eq({ 2, 3 }, { file_navigation.hunk_nearest(hunks, 60), file_navigation.hunk_nearest(hunks, 70) })
+    end)
+
+    it('is the first or last hunk for a line outside them all', function()
+      eq({ 1, 3 }, { file_navigation.hunk_nearest(hunks, 1), file_navigation.hunk_nearest(hunks, 500) })
+    end)
+
+    it('is the earlier of two equally near hunks', function()
+      eq(1, file_navigation.hunk_nearest(diff({ { 10, 10 }, { 20, 20 } }), 15))
+    end)
+
+    it('is the first hunk without a line, hunks or a diff', function()
+      eq({ 1, 1, 1 }, {
+        file_navigation.hunk_nearest(hunks, nil),
+        file_navigation.hunk_nearest(diff({}), 9),
+        file_navigation.hunk_nearest(nil, 9),
+      })
+    end)
+  end)
 end)

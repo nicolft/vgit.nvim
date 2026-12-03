@@ -55,6 +55,10 @@ return Config({
       key = 'c',
       desc = 'Toggle seen context (show base lines under seen changes)',
     },
+    other_section = {
+      key = 'o',
+      desc = 'Jump to the other section (Seen / Unseen)',
+    },
     jump_section_next = {
       key = 'J',
       desc = 'Jump to next section',
